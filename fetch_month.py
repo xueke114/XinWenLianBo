@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.9"
+# dependencies = [
+#     "pypinyin==0.56.0",
+# ]
+# ///
 """按日期补全《新闻联播》时长数据集。
 
 用法:

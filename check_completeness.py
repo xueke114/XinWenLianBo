@@ -1,3 +1,9 @@
+# /// script
+# requires-python = ">=3.9"
+# dependencies = [
+#     "pandas==2.3.3",
+# ]
+# ///
 import os
 import pandas as pd
 
