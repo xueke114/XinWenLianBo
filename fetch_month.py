@@ -5,10 +5,11 @@
 #     "pypinyin==0.56.0",
 # ]
 # ///
-"""按日期补全《新闻联播》时长数据集。
+"""补全《新闻联播》时长数据集，支持单日或整月。
 
 用法:
-    uv run --no-project fetch_month.py 2026-01 [--through YYYY-MM-DD] [--dry-run]
+    uv run --no-project fetch_month.py 2026-12-28
+    uv run --no-project fetch_month.py 2026-12 [--through YYYY-MM-DD] [--dry-run]
 
 流程:
   1. https://tv.cctv.com/lm/xwlb/day/YYYYMMDD.shtml 找到当天完整版节目页
@@ -59,14 +60,14 @@ def get(url, retries=3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
                 return r.read()
-        except (urllib.error.HTTPError, urllib.error.URLError) as e:
+        except (urllib.error.HTTPError, urllib.error.URLError):
             if attempt == retries - 1:
                 raise
             time.sleep(0.5 * (attempt + 1))
 
 
-def fetch_day(ym, day):
-    d = f"{ym.replace('-', '')}{day:02d}"
+def fetch_day(dt):
+    d = dt.strftime("%Y%m%d")
     html = get(f"https://tv.cctv.com/lm/xwlb/day/{d}.shtml").decode("utf-8", "ignore")
     links = re.findall(r"https://tv\.cctv\.com/\d{4}/\d{2}/\d{2}/VIDE[A-Za-z0-9]+\.shtml", html)
     if not links:
@@ -83,40 +84,47 @@ def fetch_day(ym, day):
     except ValueError as e:
         print(f"无法识别 {d} 的主播: {e} (tag={info.get('tag')})", file=sys.stderr)
         return None
-    return (f"{ym[:4]}", f"{ym[5:]}", f"{day:02d}", round(length / 60), anchors[0], anchors[1])
+    return (f"{dt.year}", f"{dt.month:02d}", f"{dt.day:02d}", round(length / 60), anchors[0], anchors[1])
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("month", help="YYYY-MM，例如 2026-01")
-    ap.add_argument("--through", help="只补到此日期 YYYY-MM-DD（含），默认今天")
+    ap.add_argument("target", help="单日 YYYY-MM-DD 或整月 YYYY-MM")
+    ap.add_argument("--through", help="整月模式只补到此日期 YYYY-MM-DD（含），默认今天")
     ap.add_argument("--dry-run", action="store_true", help="只打印待补充行，不写 CSV")
     args = ap.parse_args()
-    y, m = map(int, args.month.split("-"))
-    ndays = 31 if m in (1, 3, 5, 7, 8, 10, 12) else (30 if m != 2 else
-                     (29 if (y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)) else 28))
-    limit = datetime.date.fromisoformat(args.through) if args.through else datetime.date.today()
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.target):
+        dates = [datetime.date.fromisoformat(args.target)]
+    elif re.fullmatch(r"\d{4}-\d{2}", args.target):
+        y, m = map(int, args.target.split("-"))
+        ndays = 31 if m in (1, 3, 5, 7, 8, 10, 12) else (30 if m != 2 else
+                         (29 if (y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)) else 28))
+        limit = datetime.date.fromisoformat(args.through) if args.through else datetime.date.today()
+        dates = [datetime.date(y, m, d) for d in range(1, ndays + 1) if datetime.date(y, m, d) <= limit]
+    else:
+        ap.error("target 需为 YYYY-MM-DD 或 YYYY-MM")
+
     with open(DURATION_CSV) as fh:
-        existing = {tuple(r[:3]) for r in list(csv.reader(fh))[1:]}
-    todo = [d for d in range(1, ndays + 1)
-            if (str(y), f"{m:02d}", f"{d:02d}") not in existing
-            and datetime.date(y, m, d) <= limit]
+        existing = {datetime.date(int(r[0]), int(r[1]), int(r[2]))
+                    for r in list(csv.reader(fh))[1:]}
+    todo = [dt for dt in dates if dt not in existing]
     if not todo:
         print("无缺失日期")
         return
     rows = []
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = {ex.submit(fetch_day, args.month, d): d for d in todo}
+    with ThreadPoolExecutor(max_workers=min(6, len(todo))) as ex:
+        futs = {ex.submit(fetch_day, dt): dt for dt in todo}
         for f in as_completed(futs):
             try:
                 r = f.result()
             except Exception as e:
-                print(f"{args.month}-{futs[f]:02d} 抓取失败: {e}", file=sys.stderr)
+                print(f"{futs[f]} 抓取失败: {e}", file=sys.stderr)
                 continue
             if r:
                 rows.append(r)
             else:
-                print(f"未找到 {args.month}-{futs[f]:02d} 的节目", file=sys.stderr)
+                print(f"未找到 {futs[f]} 的节目", file=sys.stderr)
     rows.sort()
     for r in rows:
         print(",".join(map(str, r)))
