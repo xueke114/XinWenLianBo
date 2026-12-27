@@ -103,7 +103,11 @@ def main():
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = {ex.submit(fetch_day, args.month, d): d for d in todo}
         for f in as_completed(futs):
-            r = f.result()
+            try:
+                r = f.result()
+            except Exception as e:
+                print(f"{args.month}-{futs[f]:02d} 抓取失败: {e}", file=sys.stderr)
+                continue
             if r:
                 rows.append(r)
             else:
