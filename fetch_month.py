@@ -8,7 +8,7 @@
 """按日期补全《新闻联播》时长数据集。
 
 用法:
-    python3 fetch_month.py 2026-01 [--dry-run]
+    uv run --no-project fetch_month.py 2026-01 [--through YYYY-MM-DD] [--dry-run]
 
 流程:
   1. https://tv.cctv.com/lm/xwlb/day/YYYYMMDD.shtml 找到当天完整版节目页
@@ -19,6 +19,7 @@
 """
 import argparse
 import csv
+import datetime
 import json
 import os
 import re
@@ -88,14 +89,18 @@ def fetch_day(ym, day):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("month", help="YYYY-MM，例如 2026-01")
+    ap.add_argument("--through", help="只补到此日期 YYYY-MM-DD（含），默认今天")
     ap.add_argument("--dry-run", action="store_true", help="只打印待补充行，不写 CSV")
     args = ap.parse_args()
     y, m = map(int, args.month.split("-"))
     ndays = 31 if m in (1, 3, 5, 7, 8, 10, 12) else (30 if m != 2 else
                      (29 if (y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)) else 28))
+    limit = datetime.date.fromisoformat(args.through) if args.through else datetime.date.today()
     with open(DURATION_CSV) as fh:
         existing = {tuple(r[:3]) for r in list(csv.reader(fh))[1:]}
-    todo = [d for d in range(1, ndays + 1) if (str(y), f"{m:02d}", f"{d:02d}") not in existing]
+    todo = [d for d in range(1, ndays + 1)
+            if (str(y), f"{m:02d}", f"{d:02d}") not in existing
+            and datetime.date(y, m, d) <= limit]
     if not todo:
         print("无缺失日期")
         return
